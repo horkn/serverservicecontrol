@@ -17872,6 +17872,28 @@ show_service_summary() {
 }
 
 # Ana servis kontrol menüsü
+run_full_health_check() {
+    TOTAL_SERVICES=0
+    RUNNING_SERVICES=0
+    STOPPED_SERVICES=0
+    ERROR_SERVICES=0
+    NOT_INSTALLED_SERVICES=0
+    print_header "TÜM SERVİSLER KONTROL EDİLİYOR"
+    check_nginx_health
+    check_php_fpm_health
+    check_mariadb_health
+    check_redis_health
+    check_mongodb_health
+    check_docker_health
+    check_dns_health
+    check_vpn_health
+    check_firewall_health
+    check_ssl_health
+    check_system_resources
+    check_network_health
+    show_service_summary
+}
+
 service_health_check_menu() {
     while true; do
         clear
@@ -17906,20 +17928,7 @@ service_health_check_menu() {
         
         case $health_choice in
             1)
-                print_header "TÜM SERVİSLER KONTROL EDİLİYOR"
-                check_nginx_health
-                check_php_fpm_health
-                check_mariadb_health
-                check_redis_health
-                check_mongodb_health
-                check_docker_health
-                check_dns_health
-                check_vpn_health
-                check_firewall_health
-                check_ssl_health
-                check_system_resources
-                check_network_health
-                show_service_summary
+                run_full_health_check
                 ;;
             2)
                 print_header "WEB SERVİSLERİ KONTROL EDİLİYOR"
@@ -17987,12 +17996,81 @@ service_health_check_menu() {
 # ANA MENÜ
 # ==========================================
 
+# Önerilen kurulum sırası: yeni bir Ubuntu sunucusunu doğru sırayla hazırlar.
+# Her adım ne yaptığını söyler; Enter = Evet (önerilen), H = adımı atla.
+RECOMMENDED_MODE=false
+
+ask_step() {
+    local yn
+    read -p "$1 [E/h]: " yn
+    case $yn in
+        [Hh]* ) return 1;;
+        * ) return 0;;
+    esac
+}
+
+recommended_step() {
+    local number=$1 title=$2 why=$3 action=$4
+    print_header "Adım $number/5: $title"
+    echo -e "${CYAN}Neden:${NC} $why"
+    echo ""
+    if ask_step "$title yapılsın mı?"; then
+        if $action; then
+            RECOMMENDED_DONE+=("$title")
+        else
+            RECOMMENDED_FAILED+=("$title")
+        fi
+    else
+        RECOMMENDED_SKIPPED+=("$title")
+    fi
+    echo ""
+}
+
+run_recommended_setup() {
+    clear
+    print_header "Önerilen Kurulum Sırası"
+    echo -e "${CYAN}Yeni bir sunucu için önerilen adımlar:${NC}"
+    echo "  1) UFW Güvenlik Duvarı   - önce SSH portu açılır, sonra 80/443"
+    echo "  2) Fail2ban              - SSH kaba kuvvet saldırılarını engeller"
+    echo "  3) Domain Kurulumu       - Önerilen paket: Nginx + PHP 8.3 + MariaDB + Redis + Composer (+ SSL)"
+    echo "  4) Servis Optimizasyonu  - ayarları sunucunun RAM/CPU'suna göre yapar"
+    echo "  5) Sağlık Kontrolü       - her şeyin çalıştığını doğrular"
+    echo ""
+    echo -e "${YELLOW}Her adımda Enter = Evet (önerilen), H = o adımı atla.${NC}"
+    echo ""
+    if ! ask_step "Başlayalım mı?"; then
+        return 0
+    fi
+
+    RECOMMENDED_DONE=()
+    RECOMMENDED_SKIPPED=()
+    RECOMMENDED_FAILED=()
+    RECOMMENDED_MODE=true
+
+    recommended_step 1 "UFW Güvenlik Duvarı" "Sunucu internete açılmadan önce yalnızca gereken portlar açık kalmalı. SSH portu otomatik açılır, bağlantınız kopmaz." install_firewall
+    recommended_step 2 "Fail2ban" "SSH'a şifre deneyen botları otomatik engeller." install_fail2ban
+    recommended_step 3 "Domain Kurulumu" "Web sitesi için Nginx, PHP, veritabanı ve önbellek tek seferde kurulur." run_new_installation
+    recommended_step 4 "Servis Optimizasyonu" "Kurulan servisler varsayılan ayarlarla gelir; sunucunun kaynaklarına göre ayarlanır." optimize_all_services
+    recommended_step 5 "Sağlık Kontrolü" "Kurulan her servisin çalıştığı ve portların açık olduğu doğrulanır." run_full_health_check
+
+    RECOMMENDED_MODE=false
+
+    print_header "Önerilen Kurulum Özeti"
+    local item
+    for item in "${RECOMMENDED_DONE[@]}"; do echo -e "${GREEN}[OK]${NC} $item"; done
+    for item in "${RECOMMENDED_SKIPPED[@]}"; do echo -e "${YELLOW}[ATLANDI]${NC} $item"; done
+    for item in "${RECOMMENDED_FAILED[@]}"; do echo -e "${RED}[HATA]${NC} $item"; done
+    echo ""
+    echo -e "${CYAN}Sonraki adımlar (isteğe bağlı):${NC} Database Yedekleme (14), Docker (16), OpenVPN (18), DNS Yönetimi (22)"
+}
+
 main_menu() {
     while true; do
         clear
         print_header "Ubuntu 24.04 Sunucu Yönetim Paneli"
         echo ""
         echo -e "${CYAN}Ana Menü:${NC}"
+        echo -e "${GREEN}0) Önerilen Kurulum Sırası (yeni sunucu için adım adım)${NC}"
         echo "1) Yeni Domain Kurulumu"
         echo "2) Subdomain Ekle"
         echo "3) Domain Dizinini Değiştir"
@@ -18035,9 +18113,13 @@ main_menu() {
             echo ""
         fi
         
-        read -p "Seçiminizi yapın (1-33): " choice
+        read -p "Seçiminizi yapın (0-33): " choice
         
         case $choice in
+            0)
+                run_recommended_setup
+                read -p "Devam etmek için Enter'a basın..."
+                ;;
             1)
                 run_new_installation
                 read -p "Devam etmek için Enter'a basın..."
@@ -18176,7 +18258,7 @@ main_menu() {
                 exit 0
                 ;;
             *)
-                print_error "Geçersiz seçim. Lütfen 1-33 arasında bir sayı girin."
+                print_error "Geçersiz seçim. Lütfen 0-33 arasında bir sayı girin."
                 sleep 2
                 ;;
         esac
@@ -18218,59 +18300,87 @@ run_new_installation() {
     
     # Servis seçimleri
     print_header "Servis Seçimleri"
-    echo -e "${YELLOW}Hangi servisleri kurmak istediğinizi seçin:${NC}"
-    
-    if ask_yes_no "Nginx kurulsun mu?"; then
+    # Önerilen paket: bilmeyen kullanıcı tek seçimle doğru servisleri kurar.
+    local service_preset="1"
+    if [ "$RECOMMENDED_MODE" != true ]; then
+        echo -e "${CYAN}Kurulum tipi:${NC}"
+        echo "1) Önerilen paket: Nginx + PHP 8.3 + MariaDB + Redis + Composer (+ SSL)"
+        echo "2) Servisleri tek tek seçeceğim"
+        read -p "Seçiminiz (1-2) [1]: " service_preset
+        service_preset="${service_preset:-1}"
+    fi
+
+    if [ "$service_preset" = "1" ]; then
+        print_info "Önerilen paket seçildi. Node.js ve phpMyAdmin dahil değildir; gerekirse 'Tekil Servis Kurulumu' menüsünden eklenebilir."
         INSTALL_NGINX=true
-    fi
-    
-    if ask_yes_no "PHP kurulsun mu?"; then
         INSTALL_PHP=true
-        echo "PHP sürüm seçin:"
-        echo "1) PHP 8.3 (Önerilen)"
-        echo "2) PHP 8.4 (Geliştirme)"
-        read -p "Seçiminiz (1-2) [1]: " php_choice
-        case $php_choice in
-            2) PHP_VERSION="8.4";;
-            *) PHP_VERSION="8.3";;
-        esac
-    fi
-    
-    if ask_yes_no "MySQL/MariaDB kurulsun mu?"; then
+        PHP_VERSION="8.3"
         INSTALL_MYSQL=true
-        ask_password "MySQL root şifresini belirleyin" MYSQL_ROOT_PASSWORD
-    fi
-    
-    if ask_yes_no "Node.js kurulsun mu?"; then
-        INSTALL_NODEJS=true
-    fi
-    
-    if ask_yes_no "Redis kurulsun mu?"; then
         INSTALL_REDIS=true
-    fi
-    
-    if ask_yes_no "Composer kurulsun mu?"; then
         INSTALL_COMPOSER=true
-    fi
-    
-    if ask_yes_no "phpMyAdmin kurulsun mu?"; then
-        if [ "$INSTALL_MYSQL" = true ] && [ "$INSTALL_PHP" = true ]; then
-            INSTALL_PHPMYADMIN=true
-        else
-            print_warning "phpMyAdmin için MySQL ve PHP kurulu olmalıdır."
-            INSTALL_PHPMYADMIN=false
-        fi
-    fi
-    
-    if ask_yes_no "Let's Encrypt SSL sertifikası kurulsun mu?"; then
-        if [ "$INSTALL_NGINX" = true ]; then
+        ask_password "MySQL root şifresini belirleyin" MYSQL_ROOT_PASSWORD
+        # Let's Encrypt, alan adı bu sunucuya yönlenmeden sertifika veremez.
+        if ask_yes_no "Alan adınız ($ALAN_ADI) bu sunucunun IP adresine yönlendirildi mi? (SSL için gerekli)"; then
             INSTALL_SSL=true
         else
-            print_warning "SSL için Nginx kurulu olmalıdır."
-            INSTALL_SSL=false
+            print_warning "SSL atlandı. Alan adı yönlendirildikten sonra ana menüden 'SSL Sertifikası Oluştur' ile ekleyebilirsiniz."
         fi
-    fi
+    else
+        echo -e "${YELLOW}Hangi servisleri kurmak istediğinizi seçin:${NC}"
     
+        if ask_yes_no "Nginx kurulsun mu?"; then
+            INSTALL_NGINX=true
+        fi
+    
+        if ask_yes_no "PHP kurulsun mu?"; then
+            INSTALL_PHP=true
+            echo "PHP sürüm seçin:"
+            echo "1) PHP 8.3 (Önerilen)"
+            echo "2) PHP 8.4 (Geliştirme)"
+            read -p "Seçiminiz (1-2) [1]: " php_choice
+            case $php_choice in
+                2) PHP_VERSION="8.4";;
+                *) PHP_VERSION="8.3";;
+            esac
+        fi
+    
+        if ask_yes_no "MySQL/MariaDB kurulsun mu?"; then
+            INSTALL_MYSQL=true
+            ask_password "MySQL root şifresini belirleyin" MYSQL_ROOT_PASSWORD
+        fi
+    
+        if ask_yes_no "Node.js kurulsun mu?"; then
+            INSTALL_NODEJS=true
+        fi
+    
+        if ask_yes_no "Redis kurulsun mu?"; then
+            INSTALL_REDIS=true
+        fi
+    
+        if ask_yes_no "Composer kurulsun mu?"; then
+            INSTALL_COMPOSER=true
+        fi
+    
+        if ask_yes_no "phpMyAdmin kurulsun mu?"; then
+            if [ "$INSTALL_MYSQL" = true ] && [ "$INSTALL_PHP" = true ]; then
+                INSTALL_PHPMYADMIN=true
+            else
+                print_warning "phpMyAdmin için MySQL ve PHP kurulu olmalıdır."
+                INSTALL_PHPMYADMIN=false
+            fi
+        fi
+    
+        if ask_yes_no "Let's Encrypt SSL sertifikası kurulsun mu?"; then
+            if [ "$INSTALL_NGINX" = true ]; then
+                INSTALL_SSL=true
+            else
+                print_warning "SSL için Nginx kurulu olmalıdır."
+                INSTALL_SSL=false
+            fi
+        fi
+    
+    fi
+
     # Bağımlılık kontrolleri
     if [ "$INSTALL_PHPMYADMIN" = true ] && [ "$INSTALL_MYSQL" = false ]; then
         print_error "phpMyAdmin için MySQL kurulu olmalıdır."
